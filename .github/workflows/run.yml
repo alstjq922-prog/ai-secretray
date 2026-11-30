@@ -18,8 +18,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: secretary
@@ -29,8 +27,6 @@ jobs:
   report:
     runs-on: ubuntu-latest
     timeout-minutes: 45  # 여론 정리 + 브리핑 정시까지 대기(최대 25분)
-    environment:
-      name: github-pages
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -68,4 +64,20 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: docs
-      - uses: actions/deploy-pages@v5
+
+  # 배포는 별도 작업으로: 같은 작업 안에서 올리자마자 배포하면 GitHub가 아직 파일을 목록에 올리지 못해
+  # "No artifacts named github-pages" 오류가 나는 일이 잦음
+  deploy:
+    needs: report
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+      actions: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
