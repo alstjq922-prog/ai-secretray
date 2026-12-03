@@ -1,0 +1,36 @@
+name: 헬스케어 시험
+
+# 매일 보내는 건 '기사 알림' 실행 안에서 합니다. 이 작업은 지금 바로 한 번 받아 보는 시험용입니다(기록은 남기지 않음).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install anthropic requests pyyaml beautifulsoup4 cryptography
+      - uses: actions/cache/restore@v5
+        with:
+          path: newswatch_state.json
+          key: newswatch-${{ github.run_id }}
+          restore-keys: newswatch-
+      - name: 오늘의 헬스케어 보내기
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
+          NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
+          NEWS_BOT_TOKEN: ${{ secrets.NEWS_BOT_TOKEN }}
+          NEWS_BOT_CHAT_ID: ${{ secrets.NEWS_BOT_CHAT_ID }}
+          TELEGRAM_BOT_CHAT_ID: ${{ secrets.TELEGRAM_BOT_CHAT_ID }}
+          DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
+          HEALTHCARE_PLAN: ${{ secrets.HEALTHCARE_PLAN }}
+        run: python -u -m secretary.healthcare test

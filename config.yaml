@@ -196,3 +196,17 @@ newswatch:
       domain: hstodays.com
       naver_domain: hstodays.com
       naver_queries: [화성시, 화성, 동탄, 봉담, 향남, 화성특례시]
+
+
+# ---------- 헬스케어 공부 비서 (README '9') ----------
+# 매일 time 이후 텔레그램(기사 알림 봇)으로 '오늘의 헬스케어'를 보냄: 개념 1개 + 소식 + 논문 + 질문.
+# 이 저장소는 공개입니다. 내 사업의 개요·일정은 여기 적지 말고 저장소 비밀값 HEALTHCARE_PLAN에 적으세요(README '9').
+healthcare:
+  enabled: true
+  time: "18:00"
+  context: 지방자치단체의 시민 대상 디지털 헬스케어 사업   # HEALTHCARE_PLAN이 없을 때만 쓰는 일반 설명
+  news_hours: 48             # 최근 몇 시간 안의 기사만
+  news_queries: [지자체 헬스케어 앱, 디지털 헬스케어 지자체, 건강정보 고속도로, 의료 마이데이터, 개인건강기록 PHR, AI 돌봄 어르신, 비의료 건강관리서비스, 모바일 헬스케어 보건소, 손목닥터9988, 건강 인센티브 포인트, 디지털헬스케어법, 헬스케어 공모 보건복지부]
+  doc_queries: [지자체 디지털 헬스케어, 모바일 헬스케어 효과, 개인건강기록 활용]   # 네이버 전문자료(국내 논문·보고서)
+  pubmed: '("mobile health"[tiab] OR mHealth[tiab] OR "digital health"[tiab]) AND ("local government"[tiab] OR municipal*[tiab] OR community[tiab] OR "public health"[tiab] OR incentive*[tiab])'
+  pubmed_days: 14
