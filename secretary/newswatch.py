@@ -391,6 +391,11 @@ def loop(minutes=None, every=300):
             changed = run() or changed
         except Exception as e:  # 설정 오류 등으로 한 번 실패해도 반복은 계속
             print(f"  ! {type(e).__name__}: {e}", flush=True)
+        try:  # 헬스케어 공부 비서(하루 한 번, 정한 시각 이후 첫 확인 때 보냄)
+            from . import healthcare
+            healthcare.tick()
+        except Exception as e:
+            print(f"  ! 헬스케어: {type(e).__name__}: {e}"[:300], flush=True)
         wait = every - (time.time() - started)
         if time.time() + max(wait, 0) >= end:
             break
