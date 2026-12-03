@@ -1,9 +1,9 @@
 """기사 알림 봇: 지정한 언론사 홈페이지에 새 기사가 올라오면 제목·링크(설정 시 2~3문장 요약)를 텔레그램으로 바로 보낸다.
 비서실(15분 주기)과 별개로 .github/workflows/newswatch.yml이 실행한다. 한 번 시작되면 약 5시간 30분 동안
-5분마다 확인하고(loop), 끝나면 워크플로가 스스로 다음 실행을 시작한다(외부 서비스 불필요).
+1분마다 확인하고(loop), 끝나면 워크플로가 스스로 다음 실행을 시작한다(외부 서비스 불필요).
 
 사용: python -m secretary.newswatch [test|loop]
-  test = 가장 최근 기사 1건을 지금 바로 보내 시험 / loop = 5분마다 반복 / 없음 = 한 번만 확인
+  test = 가장 최근 기사 1건을 지금 바로 보내 시험 / loop = 1분마다 반복(check_every) / 없음 = 한 번만 확인
 상태(이미 보낸 기사 주소)는 newswatch_state.json에 두고 Actions 캐시로 이어받는다."""
 import json
 import os
@@ -379,9 +379,11 @@ def write_output(changed):
             f.write(f"changed={'true' if changed else 'false'}\n")
 
 
-def loop(minutes=None, every=300):
-    """minutes분 동안 every초마다 확인(GitHub 실행 한 번의 최대 시간 6시간보다 여유 있게 끝냄)."""
+def loop(minutes=None, every=None):
+    """minutes분 동안 every초(config.yaml newswatch.check_every, 기본 60)마다 확인
+    (GitHub 실행 한 번의 최대 시간 6시간보다 여유 있게 끝냄)."""
     minutes = minutes or int(os.environ.get("LOOP_MINUTES", "330"))
+    every = every or int(load_config()["newswatch"].get("check_every", 60))
     end = time.time() + minutes * 60
     changed = False
     while True:
@@ -445,7 +447,7 @@ def _run(state, test):
         sent_any = True
         print(f"  {site['name']}: {len(new)}건 알림 전송")
         state["seen"][site["name"]] = seen[-1000:]
-    # 수집 실패는 5분마다 오류로 끝내지 않음(실패 메일 폭주 방지). 실행 기록에만 남기고,
+    # 수집 실패는 자주 오류로 끝내지 않음(실패 메일 폭주 방지). 실행 기록에만 남기고,
     # status_alerts: true일 때만 실패가 시작될 때·회복될 때 한 번씩 텔레그램으로 알림(기본은 보내지 않음)
     failing = bool(problems) and not sent_any
     if failing != bool(state.get("failing")) and not test and cfg.get("status_alerts", False):
