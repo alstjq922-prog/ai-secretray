@@ -1,7 +1,9 @@
 """기사 알림 봇: 지정한 언론사 홈페이지에 새 기사가 올라오면 제목·링크(설정 시 2~3문장 요약)를 텔레그램으로 바로 보낸다.
-비서실(15분 주기)과 별개로 .github/workflows/newswatch.yml이 5분마다 실행한다(외부 무료 서비스가 깨움).
+비서실(15분 주기)과 별개로 .github/workflows/newswatch.yml이 실행한다. 한 번 시작되면 약 5시간 30분 동안
+5분마다 확인하고(loop), 끝나면 워크플로가 스스로 다음 실행을 시작한다(외부 서비스 불필요).
 
-사용: python -m secretary.newswatch [test]   (test = 가장 최근 기사 1건을 지금 바로 보내 시험)
+사용: python -m secretary.newswatch [test|loop]
+  test = 가장 최근 기사 1건을 지금 바로 보내 시험 / loop = 5분마다 반복 / 없음 = 한 번만 확인
 상태(이미 보낸 기사 주소)는 newswatch_state.json에 두고 Actions 캐시로 이어받는다."""
 import json
 import os
@@ -9,8 +11,9 @@ import re
 import sys
 import time
 import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
 from pathlib import Path
-from urllib.parse import parse_qsl, urljoin, urlparse
+from urllib.parse import parse_qsl, quote, urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
@@ -135,6 +138,40 @@ def discover(site):
     return found
 
 
+def _titlekey(title):
+    """출처(사이트·구글 뉴스)마다 주소가 달라도 같은 기사를 알아보도록 제목 앞부분으로 만든 열쇠."""
+    return "t:" + re.sub(r"\W", "", title or "")[:20]
+
+
+def _domain(site):
+    return site.get("domain") or site.get("naver_domain") or ""
+
+
+def from_google(site):
+    """사이트가 해외 서버(GitHub)를 막을 때: 구글 뉴스 RSS에서 그 언론사 도메인의 최근 기사를 찾는다.
+    링크는 구글 뉴스를 거쳐 원문으로 이동하는 주소다."""
+    domain = _domain(site)
+    url = f"https://news.google.com/rss/search?q={quote(f'site:{domain} when:2d')}&hl=ko&gl=KR&ceid=KR:ko"
+    r = get(url)
+    r.raise_for_status()
+    out = []
+    for it in ET.fromstring(r.content).iter("item"):
+        src = it.find("source")
+        if src is not None and domain not in (src.get("url") or ""):
+            continue
+        title, link = clean(it.findtext("title")), (it.findtext("link") or "").strip()
+        if src is not None and src.text and title.endswith(" - " + src.text.strip()):
+            title = title[: -len(src.text.strip()) - 3].strip()
+        if not (title and link):
+            continue
+        try:
+            date = parsedate_to_datetime(it.findtext("pubDate")).isoformat()
+        except Exception:
+            date = ""
+        out.append({"title": title, "link": link, "desc": "", "date": date, "via": "google"})
+    return sorted(out, key=lambda x: x["date"], reverse=True)
+
+
 def from_naver(site):
     """사이트가 해외 서버(GitHub)를 막을 때: 네이버 뉴스 검색에서 그 언론사 도메인의 기사만 고른다."""
     from .common import search_many
@@ -187,7 +224,16 @@ def fetch_list(site, state=None):
             if items:
                 learned[site["name"]] = {k: found[k] for k in ("rss", "list_url", "link_pattern") if k in found}
                 return items, src
-    if site.get("naver_domain"):
+    if _domain(site):
+        try:
+            items = from_google(site)
+            print(f"  {site['name']}: 사이트 접속이 안 돼 구글 뉴스에서 {len(items)}건")
+            if items:
+                return items, site
+            errors.append("구글 뉴스 0건")
+        except Exception as e:
+            errors.append(f"구글 뉴스 {type(e).__name__}: {e}"[:200])
+    if site.get("naver_domain") and site.get("naver_queries"):
         try:
             items = from_naver(site)
             print(f"  {site['name']}: 사이트 접속이 안 돼 네이버 뉴스에서 {len(items)}건")
@@ -309,6 +355,7 @@ def save_state(state):
 
 
 def run(test=False):
+    """한 번 확인. 보낸 기록·학습한 규칙이 바뀌었으면 True."""
     state = load_state()
     before = json.dumps(state, sort_keys=True)
     try:
@@ -323,9 +370,32 @@ def run(test=False):
         save_state(state)
         strip = lambda d: json.dumps({k: v for k, v in d.items() if k != "checked"}, sort_keys=True)
         changed = strip(state) != strip(json.loads(before))
-        if os.environ.get("GITHUB_OUTPUT"):
-            with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-                f.write(f"changed={'true' if changed else 'false'}\n")
+    return changed
+
+
+def write_output(changed):
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+            f.write(f"changed={'true' if changed else 'false'}\n")
+
+
+def loop(minutes=None, every=300):
+    """minutes분 동안 every초마다 확인(GitHub 실행 한 번의 최대 시간 6시간보다 여유 있게 끝냄)."""
+    minutes = minutes or int(os.environ.get("LOOP_MINUTES", "330"))
+    end = time.time() + minutes * 60
+    changed = False
+    while True:
+        started = time.time()
+        print(f"[{now():%m-%d %H:%M}] 확인", flush=True)
+        try:
+            changed = run() or changed
+        except Exception as e:  # 설정 오류 등으로 한 번 실패해도 반복은 계속
+            print(f"  ! {type(e).__name__}: {e}", flush=True)
+        wait = every - (time.time() - started)
+        if time.time() + max(wait, 0) >= end:
+            break
+        time.sleep(max(wait, 0))
+    return changed
 
 
 def _run(state, test):
@@ -339,17 +409,25 @@ def _run(state, test):
             print(f"  ! {e}")
             problems.append(str(e))
             continue
-        for it in items:
-            it["key"] = _idkey(it["link"])
+        for it in items:  # 구글 뉴스 주소에는 기사 번호가 없어 제목으로만 알아봄
+            it["keys"] = ([] if it.get("via") == "google" else [_idkey(it["link"])]) + [_titlekey(it["title"])]
+        via_google = any(it.get("via") == "google" for it in items)
+        google_ready = state.setdefault("google_ready", {})
         if test:
             new = items[:1]
-        elif not seen:  # 처음 실행: 지금 있는 기사는 '이미 본 것'으로 기록만 하고 다음 새 기사부터 알림
-            seen.extend(it["key"] for it in items)
-            print(f"  {site['name']}: 첫 실행 — 기존 {len(items)}건 기록, 다음 새 기사부터 알림")
+        elif not seen or (via_google and not google_ready.get(site["name"])):
+            # 처음 실행(또는 구글 뉴스를 처음 쓸 때): 지금 있는 기사는 기록만 하고 다음 새 기사부터 알림
+            # (예전 기록에는 제목 열쇠가 없어, 그대로 비교하면 이미 보낸 기사를 다시 보내게 됨)
+            for it in items:
+                seen.extend(it["keys"])
+            if via_google:
+                google_ready[site["name"]] = True
+            print(f"  {site['name']}: 첫 확인 — 기존 {len(items)}건 기록, 다음 새 기사부터 알림")
+            state["seen"][site["name"]] = seen[-1000:]
             new = []
         else:
             known = set(seen)
-            new = [it for it in items if it["key"] not in known][: cfg.get("max_per_run", 10)]
+            new = [it for it in items if not any(k in known for k in it["keys"])][: cfg.get("max_per_run", 10)]
         if not new:
             continue
         new = list(reversed(new))  # 오래된 것부터 보냄
@@ -363,10 +441,10 @@ def _run(state, test):
         for a, s in zip(new, summaries):
             send(cid, site, a, s)
             if not test:
-                seen.append(a["key"])
+                seen.extend(a["keys"])
         sent_any = True
         print(f"  {site['name']}: {len(new)}건 알림 전송")
-        state["seen"][site["name"]] = seen[-500:]
+        state["seen"][site["name"]] = seen[-1000:]
     # 수집 실패는 5분마다 오류로 끝내지 않음(실패 메일 폭주 방지). 실행 기록에만 남기고,
     # status_alerts: true일 때만 실패가 시작될 때·회복될 때 한 번씩 텔레그램으로 알림(기본은 보내지 않음)
     failing = bool(problems) and not sent_any
@@ -383,4 +461,12 @@ def _run(state, test):
 
 
 if __name__ == "__main__":
-    run(test="test" in sys.argv[1:])
+    args = sys.argv[1:]
+    if "loop" in args:
+        write_output(loop())
+        # 끝까지 반복했을 때만 다음 실행을 이어 시작(곧바로 죽는 오류가 있으면 1분마다 재시작하는 일을 막음)
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                f.write("relay=true\n")
+    else:
+        write_output(run(test="test" in args))
