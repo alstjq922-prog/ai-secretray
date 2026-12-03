@@ -134,24 +134,12 @@
 3. 저장소 비밀값 `NEWS_BOT_TOKEN` = 토큰
 4. Actions > **기사 알림** > Run workflow 에 `test` 입력 → 최근 기사 1건이 오면 성공
 
-### ② 5분마다 실행되게 하기 (무료 외부 서비스)
-GitHub 자체 예약 실행은 1시간 넘게 밀리는 일이 많아, cron-job.org가 5분마다 깨우게 합니다.
-
-**GitHub 토큰 만들기**
-1. GitHub 오른쪽 위 프로필 → **Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token**
-2. 이름: `cron-job`, Expiration: 1년(만료 전에 다시 만들어 교체)
-3. Repository access: **Only select repositories** → `ai-secretray`
-4. Permissions > Repository permissions > **Actions: Read and write** (다른 것은 건드리지 않음) → 생성 후 토큰 복사
-
-**cron-job.org 설정**
-1. https://cron-job.org 가입 → **CREATE CRONJOB**
-2. URL: `https://api.github.com/repos/<내 아이디>/ai-secretray/actions/workflows/newswatch.yml/dispatches`
-3. Execution schedule: **Every 5 minutes**
-4. **ADVANCED** 탭
-   - Request method: **POST**
-   - Headers 추가: `Authorization` = `Bearer <위 토큰>` / `Accept` = `application/vnd.github+json`
-   - Request body: `{"ref":"main"}`
-5. **TEST RUN** → 응답 `204`면 성공 → 저장
+### ② 5분마다 실행 (따로 할 일 없음)
+한 번 시작된 실행이 약 5시간 30분 동안 5분마다 확인하고, 끝날 때 스스로 다음 실행을 시작합니다. 이어달리기가 끊기면 1시간마다 예약 실행이 다시 시작합니다.
+- **처음 켜기**: Actions > **기사 알림** > Run workflow (입력칸은 비워 두기)
+- **멈추기**: Actions > **기사 알림** > 오른쪽 위 `…` > **Disable workflow** (돌고 있는 실행은 Cancel)
+- 사이트가 GitHub 접속을 막으면 구글 뉴스에서 그 사이트 기사를 찾아 보냅니다(링크는 구글 뉴스를 거쳐 원문으로 이동).
+- 예전에 쓰던 cron-job.org 설정이 있다면 지워도 됩니다.
 
 **참고**
 - 처음 실행 때는 이미 올라와 있는 기사는 기록만 하고, 그다음 새 기사부터 알립니다.
