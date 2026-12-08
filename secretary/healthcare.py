@@ -1,6 +1,6 @@
 """헬스케어 공부 비서: 하루 한 번(기본 18시) 텔레그램으로 '오늘의 헬스케어'를 보낸다.
 
-최근 기사(네이버 뉴스)·국내 논문/보고서(네이버 전문자료)·해외 논문(PubMed)을 모아, 사업 단계에 맞는
+최근 기사(네이버 뉴스)·해외 논문(PubMed)을 모아, 사업 단계에 맞는
 개념 하나 + 소식 + (있으면) 논문 + 생각해 볼 질문으로 1분 분량을 만든다. 링크는 수집한 자료의 것만 쓴다.
 
 보내는 봇은 AI 비서실 브리핑 봇(비밀값 TELEGRAM_BOT_TOKEN)이다. 화성투데이 기사 알림 봇과는 별개.
@@ -72,7 +72,6 @@ def _pubmed(term, days):
 
 def collect(cfg, seen):
     items = _naver("news", cfg["news_queries"], cfg.get("news_hours", 48))
-    items += _naver("doc", cfg.get("doc_queries", []), 0)
     if cfg.get("pubmed"):
         try:
             items += _pubmed(cfg["pubmed"], cfg.get("pubmed_days", 14))
