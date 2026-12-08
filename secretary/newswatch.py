@@ -1,5 +1,5 @@
 """기사 알림 봇: 지정한 언론사 홈페이지에 새 기사가 올라오면 제목·링크(설정 시 2~3문장 요약)를 텔레그램으로 바로 보낸다.
-비서실(15분 주기)과 별개로 .github/workflows/newswatch.yml이 실행한다. 한 번 시작되면 약 5시간 30분 동안
+비서실(1시간 주기, 이 반복 실행이 깨움)과 별개로 .github/workflows/newswatch.yml이 실행한다. 한 번 시작되면 약 5시간 30분 동안
 5분마다 확인하고(loop), 끝나면 워크플로가 스스로 다음 실행을 시작한다(외부 서비스 불필요).
 
 사용: python -m secretary.newswatch [test|loop]
@@ -379,11 +379,31 @@ def write_output(changed):
             f.write(f"changed={'true' if changed else 'false'}\n")
 
 
+def kick_secretary(last_hour):
+    """매시 run_minute분 이후 처음 확인 때 'AI 비서실 보고'(run.yml)를 실행시킨다. GitHub 예약 실행이 몇 시간씩
+    밀려 브리핑이 늦던 문제 대응. 이번 시각(YYYY-MM-DD HH)을 돌려주고, 이미 깨웠으면 그대로 돌려준다."""
+    t = now()
+    hour = t.strftime("%Y-%m-%d %H")
+    if hour == last_hour or t.minute < int(load_config().get("run_minute", 35)):
+        return last_hour
+    token, repo = os.environ.get("GITHUB_TOKEN", ""), os.environ.get("GITHUB_REPOSITORY", "")
+    if not (token and repo):
+        return hour  # GitHub 밖(시험 등)에서는 하지 않음
+    r = requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/run.yml/dispatches", timeout=30,
+                      headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+                      json={"ref": os.environ.get("GITHUB_REF_NAME", "main")})
+    if r.status_code != 204:
+        raise RuntimeError(f"비서실 실행 요청 실패: {r.status_code} {r.text[:200]}")
+    print(f"  AI 비서실 보고 실행 요청({t:%H:%M})", flush=True)
+    return hour
+
+
 def loop(minutes=None, every=300):
     """minutes분 동안 every초마다 확인(GitHub 실행 한 번의 최대 시간 6시간보다 여유 있게 끝냄)."""
     minutes = minutes or int(os.environ.get("LOOP_MINUTES", "330"))
     end = time.time() + minutes * 60
     changed = False
+    kicked = None
     while True:
         started = time.time()
         print(f"[{now():%m-%d %H:%M}] 확인", flush=True)
@@ -391,6 +411,11 @@ def loop(minutes=None, every=300):
             changed = run() or changed
         except Exception as e:  # 설정 오류 등으로 한 번 실패해도 반복은 계속
             print(f"  ! {type(e).__name__}: {e}", flush=True)
+        try:  # AI 비서실 보고를 1시간마다 깨움
+            kicked = kick_secretary(kicked)
+        except Exception as e:
+            kicked = now().strftime("%Y-%m-%d %H")  # 실패해도 이번 시각에 계속 재시도하지 않음
+            print(f"  ! {e}"[:300], flush=True)
         try:  # 헬스케어 공부 비서(하루 한 번, 정한 시각 이후 첫 확인 때 보냄)
             from . import healthcare
             healthcare.tick()

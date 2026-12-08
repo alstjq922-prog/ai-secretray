@@ -1,4 +1,4 @@
-"""AI 비서실 실행기. GitHub Actions가 15분마다 실행하고, 주기가 된 비서만 일한다.
+"""AI 비서실 실행기. 기사 알림 반복 실행이 1시간마다 깨우고(GitHub 예약 실행은 예비), 주기가 된 비서만 일한다.
 사용: python -m secretary.main [비서이름 ...]   (이름을 주면 주기와 상관없이 그 비서만 실행)"""
 import sys
 import traceback
