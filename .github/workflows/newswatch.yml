@@ -53,6 +53,7 @@ jobs:
           TELEGRAM_BOT_CHAT_ID: ${{ secrets.TELEGRAM_BOT_CHAT_ID }}
           DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
           HEALTHCARE_PLAN: ${{ secrets.HEALTHCARE_PLAN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}  # 헬스케어는 AI 비서실 봇으로 보냄
           TEST: ${{ github.event.inputs.test }}
         run: python -u -m secretary.newswatch ${TEST:-loop}
       - if: always() && steps.watch.outputs.changed == 'true'

@@ -3,6 +3,7 @@
 최근 기사(네이버 뉴스)·국내 논문/보고서(네이버 전문자료)·해외 논문(PubMed)을 모아, 사업 단계에 맞는
 개념 하나 + 소식 + (있으면) 논문 + 생각해 볼 질문으로 1분 분량을 만든다. 링크는 수집한 자료의 것만 쓴다.
 
+보내는 봇은 AI 비서실 브리핑 봇(비밀값 TELEGRAM_BOT_TOKEN)이다. 화성투데이 기사 알림 봇과는 별개.
 기사 알림(newswatch)의 반복 실행 안에서 매번 tick()을 불러, 정한 시각이 지났고 오늘 아직 안 보냈으면 보낸다.
 사용: python -m secretary.healthcare test   (지금 바로 한 번 보내 시험, 기록은 남기지 않음)
 상태는 healthcare_state.json(Actions 캐시)에 둔다. 공개 저장소이므로 사업 개요·일정은 코드·설정에 두지 않고
@@ -179,17 +180,68 @@ def save_state(state):
     STATE_FILE.write_text(json.dumps(state, ensure_ascii=False))
 
 
+def _api(method, **params):
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError("AI 비서실 봇 토큰(비밀값 TELEGRAM_BOT_TOKEN)이 없음")
+    j = requests.post(f"https://api.telegram.org/bot{token}/{method}", json=params, timeout=30).json()
+    if not j.get("ok"):
+        raise RuntimeError(f"텔레그램 {method} 실패: {j.get('description')}")
+    return j["result"]
+
+
+def _bot_hint():
+    """봇 아이디 일부만(공개 실행 기록에 전체가 남지 않게)."""
+    try:
+        name = _api("getMe").get("username", "")
+    except Exception:
+        return "AI 비서실 봇"
+    return f"@{name[:4]}{'*' * max(len(name) - 10, 2)}{name[-6:]}" if len(name) > 10 else f"@{name}"
+
+
+def chat_id(state):
+    """받는 사람: 비밀값 → 기억해 둔 번호 → 이 봇에 '시작'을 누른 대화 → 브리핑이 찾아 둔 번호 → 기사 알림이 찾아 둔 번호
+    (텔레그램 개인 대화 번호는 봇이 달라도 같음)."""
+    cid = os.environ.get("TELEGRAM_BOT_CHAT_ID", "").strip() or state.get("chat_id")
+    if cid:
+        return cid
+    for u in _api("getUpdates", limit=100):
+        chat = (u.get("message") or u.get("my_chat_member") or {}).get("chat") or {}
+        if chat.get("type") == "private":
+            state["chat_id"] = chat["id"]
+            return chat["id"]
+    from . import newswatch
+    cid = newswatch._briefing_chat()  # 브리핑 봇이 암호화 보고서에 기억해 둔 번호
+    if not cid:
+        try:
+            cid = newswatch.chat_id(newswatch.load_state())
+        except Exception:
+            cid = None
+    if cid:
+        state["chat_id"] = cid
+        return cid
+    raise RuntimeError(f"받을 사람을 찾지 못함: 텔레그램에서 {_bot_hint()} 봇에 들어가 '시작'을 눌러 주세요")
+
+
+def send_message(state, text):
+    try:
+        _api("sendMessage", chat_id=chat_id(state), text=text, parse_mode="HTML", link_preview_options={"is_disabled": True})
+    except RuntimeError as e:
+        if "Forbidden" in str(e) or "chat not found" in str(e):
+            state.pop("chat_id", None)
+            raise RuntimeError(f"보낼 수 없음: 텔레그램에서 {_bot_hint()} 봇에 들어가 '시작'을 눌러 주세요 ({e})") from None
+        raise
+
+
 def send_today(state, test=False):
-    from . import newswatch  # 같은 텔레그램 봇·받는 사람을 씀
     cfg = load_config()["healthcare"]
+    chat_id(state)  # 받는 사람부터 확인(못 보내면 자료 모으기·Claude 호출을 하지 않음)
     seen = state.setdefault("seen", [])
     history = state.setdefault("concepts", [])
     items = collect(cfg, set(seen))
     print(f"  헬스케어: 새 자료 {len(items)}건")
     out = compose(cfg, items, history)
-    nw_state = newswatch.load_state()
-    newswatch.send_message(newswatch.chat_id(nw_state), text=render(out, items), parse_mode="HTML",
-                           link_preview_options={"is_disabled": True})
+    send_message(state, render(out, items))
     if not test:
         used = [_link(items, out["concept"].get("source_idx")), _link(items, out["paper"].get("idx"))]
         used += [_link(items, n["idx"]) for n in out["news"]]
@@ -201,8 +253,8 @@ def send_today(state, test=False):
 def tick():
     """기사 알림 반복 안에서 매번 부름. 정한 시각이 지났고 오늘 아직 안 보냈으면 보냄. 기록이 바뀌면 True."""
     cfg = load_config().get("healthcare") or {}
-    if not cfg.get("enabled"):
-        return False
+    if not cfg.get("enabled") or not os.environ.get("TELEGRAM_BOT_TOKEN", "").strip():
+        return False  # AI 비서실 봇 토큰이 없으면 보내지 않음(기사 알림 봇으로 대신 보내지 않음)
     t = now()
     today = t.date().isoformat()
     if t.strftime("%H:%M") < cfg.get("time", "18:00"):
