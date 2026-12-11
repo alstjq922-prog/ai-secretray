@@ -139,6 +139,50 @@ def drop_keywords(items, words):
 _client = None
 _no_credit = None  # 크레딧이 바닥난 것을 한 번 확인하면 이번 실행에서는 더 부르지 않음
 
+# ---------- 사용량 기록 ----------
+# 비서별로 Claude 사용량(토큰·비용)을 모아 두었다가 main이 저장소(data["usage"])에 날짜별로 쌓는다.
+# 가격: 100만 토큰당 달러(입력, 출력). Anthropic 공식 가격(2026-11 기준). 바뀌면 여기만 고치면 됨.
+PRICES = {
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-opus-5-5": (4.00, 20.00),
+}
+TASK = "기타"   # 지금 일하는 비서 이름(main이 바꿔 줌)
+USAGE = {}      # {비서: {"calls", "in", "out", "usd"}}
+
+
+def _record_usage(model, usage):
+    pin, pout = PRICES.get(model, (0, 0))
+    cache_w = getattr(usage, "cache_creation_input_tokens", 0) or 0
+    cache_r = getattr(usage, "cache_read_input_tokens", 0) or 0
+    tin = (usage.input_tokens or 0) + cache_w + cache_r
+    tout = usage.output_tokens or 0  # 생각(thinking) 토큰도 여기 포함되어 과금됨
+    usd = ((usage.input_tokens or 0) + cache_w * 1.25 + cache_r * 0.1) * pin / 1e6 + tout * pout / 1e6
+    u = USAGE.setdefault(TASK, {"calls": 0, "in": 0, "out": 0, "usd": 0.0})
+    u["calls"] += 1
+    u["in"] += tin
+    u["out"] += tout
+    u["usd"] += usd
+    print(f"  Claude 사용: 입력 {tin:,} · 출력 {tout:,} 토큰 (약 ${usd:.4f})")
+
+
+def merge_usage(data, keep_days=31):
+    """이번 실행의 사용량을 data["usage"][날짜][비서]에 더하고 오래된 날짜는 지운다."""
+    if not USAGE:
+        return
+    day = now().strftime("%Y-%m-%d")
+    days = data.setdefault("usage", {})
+    today = days.setdefault(day, {})
+    for name, u in USAGE.items():
+        t = today.setdefault(name, {"calls": 0, "in": 0, "out": 0, "usd": 0.0})
+        for k in t:
+            t[k] = round(t[k] + u[k], 6) if k == "usd" else t[k] + u[k]
+    cutoff = (now() - timedelta(days=keep_days)).strftime("%Y-%m-%d")
+    for d in [d for d in days if d < cutoff]:
+        del days[d]
+    USAGE.clear()
+
+
 CREDIT_MSG = "Claude API 크레딧 소진 — console.anthropic.com > Billing에서 충전 필요"
 
 
@@ -186,6 +230,7 @@ def ask_claude(system, user, shape, max_tokens=16000, effort=None):
             _no_credit = True
             raise RuntimeError(CREDIT_MSG) from None
         raise
+    _record_usage(cfg["model"], resp.usage)
     if resp.stop_reason == "refusal":
         raise RuntimeError("Claude가 요청을 거절했습니다")
     if resp.stop_reason == "max_tokens":

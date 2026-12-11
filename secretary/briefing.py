@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 
 import requests
 
-from .common import CREDIT_MSG, now
+from .common import CREDIT_MSG, load_config, now
 
 ORDER = {"상": 0, "중": 1, "하": 2}
 DOT = {"상": "🔴", "중": "🟠", "하": "⚪"}
@@ -116,11 +116,28 @@ def compose(data, since, slot, cfg):
         lines.append(f"\n🚨 {CREDIT_MSG}\n   멈춘 비서: {', '.join(credit)} (충전하면 다음 실행부터 자동 재개)")
     if other:
         lines.append(f"\n⚠️ 수집 실패 중: {', '.join(other)} (대시보드 확인)")
+    usage = _usage_line(data)
+    if usage:
+        lines.append(f"\n{usage}")
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if "/" in repo:
         owner, name = repo.split("/")
         lines.append(f'\n<a href="https://{owner.lower()}.github.io/{name}/">대시보드 열기</a>')
     return lines
+
+
+def _usage_line(data):
+    """Claude 사용액 한 줄: 어제·최근 7일(오늘 포함)."""
+    days = data.get("usage") or {}
+    if not days:
+        return ""
+    day_cost = lambda d: sum(v.get("usd", 0) for v in days.get(d, {}).values())
+    t = now()
+    yday = day_cost((t - timedelta(days=1)).strftime("%Y-%m-%d"))
+    week = sum(day_cost((t - timedelta(days=i)).strftime("%Y-%m-%d")) for i in range(7))
+    rate = load_config()["claude"].get("krw_per_usd", 1450)
+    won = lambda usd: f"{usd * rate:,.0f}원"
+    return f"🤖 Claude 사용액: 어제 약 {won(yday)} · 최근 7일 약 {won(week)} (${week:.2f})"
 
 
 def _chunks(lines):

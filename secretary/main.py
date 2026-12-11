@@ -4,8 +4,8 @@ import sys
 import traceback
 from datetime import datetime, timedelta
 
-from . import assembly, briefing, opinion, policy, press, sns, store, telegram
-from .common import Seen, load_config, now
+from . import assembly, briefing, common, opinion, policy, press, sns, store, telegram
+from .common import Seen, load_config, merge_usage, now
 
 ORDER = {"상": 0, "중": 1, "하": 2}
 JITTER_MIN = 3  # GitHub 실행 시각이 조금씩 밀리는 것을 감안
@@ -70,6 +70,7 @@ def main(only):
         if not due(name):
             return
         print(f"▶ {name}")
+        common.TASK = name
         try:
             fn()
             sec.setdefault(name, {})["updated"] = now().isoformat()
@@ -142,6 +143,7 @@ def main(only):
             data.setdefault("briefing", {})["error"] = f"{type(e).__name__}: {e}"[:300]
             errors["briefing"] = e
 
+    merge_usage(data)
     data["seen"] = seen.dump()
     data["updated"] = now().isoformat()
     store.save(data)

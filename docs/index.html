@@ -291,6 +291,24 @@ const counts = () => ({
   people: duePeople().length,
 });
 
+// Claude 사용량: 최근 7일, 비서별(비싼 순). 원화는 대략(환율 1,450원 기준)
+const USAGE_NAMES = { sns: "SNS", telegram: "정보", press: "언론", policy: "정책", assembly: "국회·의회", opinion: "여론·민원", 기타: "기타" };
+function usageView() {
+  const days = DATA.usage || {};
+  const keys = Object.keys(days).sort().slice(-7);
+  if (!keys.length) return "";
+  const by = {};
+  let total = 0;
+  for (const d of keys) for (const [k, v] of Object.entries(days[d])) {
+    const b = by[k] ||= { usd: 0, calls: 0, in: 0, out: 0 };
+    b.usd += v.usd || 0; b.calls += v.calls || 0; b.in += v.in || 0; b.out += v.out || 0; total += v.usd || 0;
+  }
+  const won = (usd) => Math.round(usd * 1450).toLocaleString() + "원";
+  const rows = Object.entries(by).sort((a, b) => b[1].usd - a[1].usd).map(([k, v]) =>
+    `<div class="row"><b>${esc(USAGE_NAMES[k] || k)}</b><span class="why">${won(v.usd)} · ${v.calls}회 · 입력 ${Math.round(v.in / 1000).toLocaleString()}K / 출력 ${Math.round(v.out / 1000).toLocaleString()}K 토큰 · ${total ? Math.round(v.usd / total * 100) : 0}%</span></div>`).join("");
+  return `<div class="sec-head"><h2>Claude 사용량</h2><span>최근 ${keys.length}일 · 약 ${won(total)} ($${total.toFixed(2)})</span></div><div class="card">${rows}</div>`;
+}
+
 function render() {
   $("#upd").textContent = "최종 " + fmt(DATA.updated);
   const n = counts();
@@ -342,7 +360,8 @@ const VIEWS = {
       ${feed.length ? feed.map((r) => `<div class="card${r.priority === "상" ? " hi" : ""}"><div class="tags">${fresh(r)}${tag(r.from, "acc")}${pr(r.priority)}${r.person ? tag(r.person) : ""}${r.org ? tag(r.org) : ""}${r.chat ? tag(r.chat) : ""}${r.stage ? tag(r.stage) : ""}${heat(r)}</div>
         <h3>${link(r.title, r.link)}</h3><p class="why">${esc(r.summary || "")}</p><div class="meta">${fmt(r.reported)} 보고</div></div>`).join("") : empty("새 보고 없음")}
       <div class="sec-head"><h2>비서별 보고</h2></div>
-      <div class="grid2">${TABS.slice(1).map(([k, l]) => `<div class="card stat" data-go="${k}"><b>${n[k] || 0}</b><span>${l}</span></div>`).join("")}</div>`;
+      <div class="grid2">${TABS.slice(1).map(([k, l]) => `<div class="card stat" data-go="${k}"><b>${n[k] || 0}</b><span>${l}</span></div>`).join("")}</div>
+      ${usageView()}`;
   },
 
   telegram() {
