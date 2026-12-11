@@ -137,6 +137,13 @@ def drop_keywords(items, words):
 # ---------- Claude ----------
 
 _client = None
+_no_credit = None  # 크레딧이 바닥난 것을 한 번 확인하면 이번 실행에서는 더 부르지 않음
+
+CREDIT_MSG = "Claude API 크레딧 소진 — console.anthropic.com > Billing에서 충전 필요"
+
+
+def _is_credit_error(e):
+    return isinstance(e, anthropic.BadRequestError) and "credit balance" in str(e).lower()
 
 
 def _schema(node):
@@ -159,18 +166,26 @@ def _schema(node):
 
 def ask_claude(system, user, shape, max_tokens=16000, effort=None):
     """구조화된 JSON 응답을 받아 dict로 반환. effort를 주면 설정값 대신 사용."""
-    global _client
+    global _client, _no_credit
+    if _no_credit:
+        raise RuntimeError(CREDIT_MSG)
     cfg = load_config()["claude"]
     _client = _client or anthropic.Anthropic()
     # 긴 응답(여론 비서 등)은 스트리밍으로 받아야 함. 결과는 다 받은 뒤 한 번에 처리.
-    with _client.messages.stream(
-        model=cfg["model"],
-        max_tokens=max_tokens,
-        system=system,
-        messages=[{"role": "user", "content": user}],
-        output_config={"effort": effort or cfg["effort"], "format": {"type": "json_schema", "schema": _schema(shape)}},
-    ) as stream:
-        resp = stream.get_final_message()
+    try:
+        with _client.messages.stream(
+            model=cfg["model"],
+            max_tokens=max_tokens,
+            system=system,
+            messages=[{"role": "user", "content": user}],
+            output_config={"effort": effort or cfg["effort"], "format": {"type": "json_schema", "schema": _schema(shape)}},
+        ) as stream:
+            resp = stream.get_final_message()
+    except anthropic.APIStatusError as e:
+        if _is_credit_error(e):
+            _no_credit = True
+            raise RuntimeError(CREDIT_MSG) from None
+        raise
     if resp.stop_reason == "refusal":
         raise RuntimeError("Claude가 요청을 거절했습니다")
     if resp.stop_reason == "max_tokens":

@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 
 import requests
 
-from .common import now
+from .common import CREDIT_MSG, now
 
 ORDER = {"상": 0, "중": 1, "하": 2}
 DOT = {"상": "🔴", "중": "🟠", "하": "⚪"}
@@ -109,9 +109,13 @@ def compose(data, since, slot, cfg):
 
     if len(lines) == 1:
         lines.append("\n지난 브리핑 이후 새 보고 없음")
-    errors = [k for k, v in sec.items() if isinstance(v, dict) and v.get("error")]
-    if errors:
-        lines.append(f"\n⚠️ 수집 실패 중: {', '.join(errors)} (대시보드 확인)")
+    errors = {k: v["error"] for k, v in sec.items() if isinstance(v, dict) and v.get("error")}
+    credit = [k for k, e in errors.items() if CREDIT_MSG in e]
+    other = [k for k in errors if k not in credit]
+    if credit:  # 원인이 분명하고 내가 직접 해결해야 하는 것은 따로 알림
+        lines.append(f"\n🚨 {CREDIT_MSG}\n   멈춘 비서: {', '.join(credit)} (충전하면 다음 실행부터 자동 재개)")
+    if other:
+        lines.append(f"\n⚠️ 수집 실패 중: {', '.join(other)} (대시보드 확인)")
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if "/" in repo:
         owner, name = repo.split("/")
